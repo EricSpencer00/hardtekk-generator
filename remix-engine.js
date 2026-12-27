@@ -929,7 +929,7 @@ const DEFAULTS = {
   mode: "chop",             // "chop": the vocal's phrases on a fixed groove | "continuous": the whole song sped up under new drums
   bpm: "auto",              // chop mode's tempo: "auto" (tempoFit) or a number
   semis: 4,                 // pitch up (chop) / speed up (continuous: +4 st = 140 -> 176 BPM, v10 B)
-  pattern: "alt",           // drops: four on the floor, then x x xxx (2-bar cycle)
+  pattern: "alt",           // drops: four on the floor, then x x xxx (2-bar cycle); or a name in GROOVES
   h16: true,                // 16th hats in the drops
   tailLp: 900, buzz: 0.05,  // kick tone: tail low-pass, how much buzz survives the attack
   kickDrive: 2.0,           // tanh drive on the generated tail (harmonics of a tuned note stay in key)
@@ -1080,6 +1080,83 @@ async function build(stems, samples, an, opts = {}, progress = () => {}, cache =
   return o.mode === "continuous" ? buildContinuous(an.stemsW || stems, samples, an, o, progress, cache) : buildChop(stems, samples, an, o, progress, cache);
 }
 
+/* ------------------------------------------------------------ techno grooves */
+/** Six standard techno drum patterns, picked as `pattern`. A drop plays these rows as written, in place of the
+ *  kick, off-beat bass, clap and hats; the arrangement, the parts and the fx stay. `bpm` is the tempo used when
+ *  the tempo is "auto" (scratch and chop mode; continuous mode's tempo follows the song). `swing`: where the
+ *  off 16th falls within its 8th (0.5 is straight). `perc`: the perc voice; `echo`: dotted-8th repeats of it.
+ *  Rumble is a low saturated 16th on the bar's kick note; the kick ends where it starts. */
+const GROOVES = {
+  dub:        { bpm: 122, kick: "x...x...x...x...", rumble: "................", clap: "................", hat: "xxxxxxxxxxxxxxxx", ohat: "..x...x...x...x.", perc: "...x......x.....", voice: "rim", echo: true },
+  detroit:    { bpm: 126, kick: "x...x...x...x...", rumble: "................", clap: "....x.......x...", hat: "..x...x...x...x.", ohat: "................", perc: ".x....x..x.x...x", voice: "rim" },
+  peak:       { bpm: 132, kick: "x...x...x...x...", rumble: "..x...x...x...x.", clap: "....x.......x...", hat: "xxxxxxxxxxxxxxxx", ohat: "..x...x...x...x.", perc: "...........x...x", voice: "rim" },
+  hardgroove: { bpm: 138, kick: "x...x...x...x...", rumble: "................", clap: "....x.......x...", hat: "xxxxxxxxxxxxxxxx", ohat: "..x...x...x...x.", perc: ".x.x..x..x.x..x.", voice: "conga", swing: 0.57 },
+  industrial: { bpm: 142, kick: "x...x...x.x.x...", rumble: ".xx..xx..x...xx.", clap: "............x...", hat: ".x...x.x.x...x.x", ohat: "......x.......x.", perc: "..x....x..x..x..", voice: "metal" },
+  schranz:    { bpm: 155, kick: "x...x...x...x...", rumble: ".xxx.xxx.xxx.xxx", clap: "....x.......x..x", hat: "xxxxxxxxxxxxxxxx", ohat: "..x...x...x...x.", perc: "x..x..x..x..x..x", voice: "rim" },
+};
+/** Rewrite every drop bar of a score with the groove's rows. Each bar's kick note is the one the score had there. */
+function applyGroove(score, barInfo, G) {
+  if (!G) return score;
+  const drop = e => barInfo[Math.floor(e.s / 16)]?.kind === "drop";
+  const had = score.kick.filter(drop);
+  for (const k of ["kick", "bass", "snare", "hat"]) score[k] = (score[k] || []).filter(e => !drop(e));
+  score.rumble = []; score.ohat = []; score.perc = [];
+  let pc = had[0]?.pc ?? 0;
+  barInfo.forEach((bi, bar) => {
+    if (bi.kind !== "drop") return;
+    const inBar = had.filter(e => Math.floor(e.s / 16) === bar);
+    for (let i = 0; i < 16; i++) {
+      const s = bar * 16 + i, on = k => G[k][i] === "x";
+      pc = inBar.filter(e => e.s <= s).pop()?.pc ?? inBar[0]?.pc ?? pc;
+      if (on("kick")) score.kick.push({ s, pc });
+      if (on("rumble")) score.rumble.push({ s, pc });
+      if (on("clap")) score.snare.push({ s, g: 0.22 });
+      if (on("hat")) score.hat.push({ s, g: i % 4 === 2 ? 0.3 : 0.17 });
+      if (on("ohat")) score.ohat.push({ s, g: 0.2 });
+      if (on("perc")) score.perc.push({ s, g: 0.26 });
+    }
+  });
+  return score;
+}
+/** Open hat, rim, conga and metal, synthesized, peak 1. */
+const _voices = new Map();
+function voiceHit(name) {
+  if (_voices.has(name)) return _voices.get(name);
+  const len = { ohat: 0.22, rim: 0.05, conga: 0.16, metal: 0.12 }[name], n = Math.round(len * SR), x = zeros(n), nz = noise(n, 4100 + name.length);
+  const F = name === "ohat" ? [205.3, 304.4, 369.6, 522.7, 540, 800].map(f => 4 * f) : [587, 845, 1232, 1661];
+  let ph = 0;
+  for (let i = 0; i < n; i++) {
+    const t = i / SR, sq = F.reduce((a, f) => a + ((f * t) % 1 < 0.5 ? 1 : -1), 0) / F.length;
+    if (name === "ohat") x[i] = (0.6 * nz[i] + 0.6 * sq) * Math.exp(-t / 0.08);
+    else if (name === "rim") x[i] = (Math.sin(2 * Math.PI * 1720 * t) + 0.6 * Math.sin(2 * Math.PI * 510 * t) + (t < 0.002 ? 0.8 * nz[i] : 0)) * Math.exp(-t / 0.009);
+    else if (name === "conga") { ph += 2 * Math.PI * (205 + 70 * Math.exp(-t / 0.008)) / SR; x[i] = (Math.sin(ph) + (t < 0.003 ? 0.4 * nz[i] : 0)) * Math.exp(-t / 0.045); }
+    else x[i] = sq * Math.exp(-t / 0.03);
+    x[i] *= Math.min(1, i / 30, (n - i) / (0.1 * n));
+  }
+  const y = name === "ohat" ? filt(filt(x, "high", 6000, 4), "low", 15000, 2) : name === "metal" ? band(x, 1800, 7500, 4) : x;
+  const out = normPeak([y, Float32Array.from(y)]); _voices.set(name, out); return out;
+}
+/** The rumble lane: a saturated, dark 16th per note on the kick's note, with a little noise in it. Level: -15 dB RMS
+ *  over the first drop. */
+function renderRumble(events, meta, o, times) {
+  const { N, OB0 } = meta, bus = zeros(N), STEP = meta.BEAT / 4, nz = noise(Math.round(STEP * SR) + 1, 4242);
+  events.forEach((e, j) => {
+    let hz = 32.703 * Math.pow(2, pcOf(e.pc) / 12 + (meta.tuneCents || 0) / 1200 + o.kickTune / 12);
+    while (hz >= o.bassHi) hz /= 2; while (hz < o.bassLo) hz *= 2;
+    const i0 = Math.round(times[j] * SR), n = Math.round((STEP - 0.004) * SR);
+    let ph = 0, lp = 0;
+    for (let i = 0; i < n && i0 + i < N; i++) {
+      ph += 2 * Math.PI * hz / SR; lp += 0.03 * (nz[i] - lp);
+      const env = Math.min(1, i / (0.008 * SR), (n - i) / (0.012 * SR)) * (1 - 0.3 * i / n);
+      bus[i0 + i] += Math.tanh(3 * (Math.sin(ph) + 1.5 * lp)) * env;
+    }
+  });
+  const y = filt(filt(bus, "low", 220, 4), "high", 28, 2), d1 = meta.blocks.find(b => b.kind === "drop");
+  const g = d1 ? Math.pow(10, (-15 - rmsDb(y, Math.round((OB0 + d1.out * meta.BAR) * SR), Math.round((OB0 + (d1.out + d1.n) * meta.BAR) * SR))) / 20) : 0.3;
+  for (let i = 0; i < N; i++) y[i] *= g;
+  return [y, Float32Array.from(y)];
+}
+
 /* ------------------------------------------------------------ chop mode: build */
 const K4 = "x...x...x...x...", OFF = "..x...x...x...x.", BB = "....x.......x...", S8 = "x.x.x.x.x.x.x.x.", S16 = "xxxxxxxxxxxxxxxx";
 /** Section templates: bar ranges (negative = counted from the section's end) with one 16-step pattern per lane.
@@ -1152,7 +1229,8 @@ function grooveScore(blocks, roots, o, triplet) {
 
 async function buildChop(stems, samples, an, o, progress, cache) {
   const ph = cache.phrases || (cache.phrases = await analyzePhrases(stems, an, p => progress(0.4 * p)));
-  const fit = tempoFit(ph.list.map(p => p.P), ph.P0, o.bpm, o.semis), m = fit.m, asked = { bpm: o.bpm, semis: o.semis };
+  const G = GROOVES[o.pattern];
+  const fit = tempoFit(ph.list.map(p => p.P), ph.P0, o.bpm === "auto" && G ? G.bpm : o.bpm, o.semis), m = fit.m, asked = { bpm: o.bpm, semis: o.semis };
   o = { ...o, bpm: fit.bpm, semis: fit.semis };
   const T = 60 / o.bpm, BEAT = T, BAR = 4 * T, R = Math.pow(2, o.semis / 12), OB0 = 0.05;
   const use = ph.list.map(p => ({ ...p, alpha: m * T * R / p.P })).filter(p => Math.abs(Math.log(p.alpha)) <= Math.log(1.42));
@@ -1206,6 +1284,7 @@ async function buildChop(stems, samples, an, o, progress, cache) {
   const { vox, bed, leak, stutter } = cache.chop;
 
   const { score, plan } = grooveScore(blocks, roots, o, ph.triplet);
+  applyGroove(score, barInfo, G);
   const mask = pred => { const mk = zeros(N); barInfo.forEach((bi, k) => { if (pred(bi, k)) mk.fill(1, Math.round((ot(k) - 0.005) * SR), Math.min(N, Math.round((ot(k + 1) - 0.005) * SR))); }); return smooth(mk, Math.round(0.012 * SR)); };
   const kickBars = new Set(score.kick.map(e => Math.floor(e.s / 16)));
   const drumM = mask((_, k) => kickBars.has(k)), dropM = mask(bi => bi.kind === "drop");
@@ -1217,7 +1296,7 @@ async function buildChop(stems, samples, an, o, progress, cache) {
     placed: placed.map(pl => ({ i: pl.p.i, bar: pl.bar, bars: pl.p.bars, kind: pl.block.kind, alpha: pl.p.alpha, bar0: pl.p.bar0, on: pl.p.on, s0: pl.p.s0, t1: pl.p.t1, q: pl.p.q, hook: pl.p.hook })),
     roots: roots.map(r => ({ pc: r.pc, how: r.how, src: r.src, phrase: r.phrase, carried: !!r.carried })) };
   log(`  chop: ${o.bpm.toFixed(1)} BPM, ${o.semis >= 0 ? "+" : ""}${o.semis} st, 1 song beat = ${m} beat(s), stretch ${use.length ? use.map(p => p.alpha).sort((a, b) => a - b).filter((_, k, a) => k === 0 || k === a.length - 1).map(v => v.toFixed(2)).join("-") : "-"}, ${placed.length} phrases placed; ` + blocks.map(b => `${b.name}:${b.n}`).join(" "));
-  const ctx = { mode: "chop", tuneCents: an.tuneCents || 0, A, plan, scales: [], key: `${NAMES[keyPc]} ${an.key.mode}`, scale: [], arrangement: blocks.map(b => `${b.kind}:${b.n}`).join(", "), o, chop, swing: ph.triplet };
+  const ctx = { mode: "chop", tuneCents: an.tuneCents || 0, A, plan, scales: [], key: `${NAMES[keyPc]} ${an.key.mode}`, scale: [], arrangement: blocks.map(b => `${b.kind}:${b.n}`).join(", "), o, chop, swing: ph.triplet, groove: G };
   progress(0.9); await tick();
   const r = mixScore(ctx, score, samples, o);
   progress(1);
@@ -1354,7 +1433,7 @@ const scaleTo = (y, a, e, db) => { const m = mono(y), cur = rmsDb(m, Math.max(0,
  *  mode; the hook is a supersaw (or pluck) lead, the backing a pad on the chord loop, the "vocal" formant-synth chops.
  *  Every note starts on a 16th step of the grid. */
 async function scratch(samples, opts = {}, progress = () => {}) {
-  const o = { ...DEFAULTS, ...opts }, seed = Math.max(1, Math.floor(+o.seed || 1)), C = compose(seed, o.bpm);
+  const o = { ...DEFAULTS, ...opts }, seed = Math.max(1, Math.floor(+o.seed || 1)), G = GROOVES[o.pattern], C = compose(seed, o.bpm === "auto" && G ? G.bpm : o.bpm);
   const T = 60 / C.bpm, BEAT = T, BAR = 4 * T, STEP = T / 4, OB0 = 0.05;
   const sections = parseArrangement(o.arrangement || FORM.full);
   let ob = 0; const blocks = sections.map(s => { const b = { ...s, src: 0, out: ob }; ob += s.n; return b; });
@@ -1406,6 +1485,7 @@ async function scratch(samples, opts = {}, progress = () => {}) {
   // roots, groove, masks: as chop mode
   const roots = barInfo.map((_, bar) => ({ pc: (C.tonic + SCALE_OF[C.mode][C.prog[bar % 4]]) % 12, how: "chord" }));
   const { score, plan } = grooveScore(blocks, roots, o, false);
+  applyGroove(score, barInfo, G);
   const mask = pred => { const mk = zeros(N); barInfo.forEach((bi, k) => { if (pred(bi, k)) mk.fill(1, Math.round((ot(k) - 0.005) * SR), Math.min(N, Math.round((ot(k + 1) - 0.005) * SR))); }); return smooth(mk, Math.round(0.012 * SR)); };
   const kickBars = new Set(score.kick.map(x => Math.floor(x.s / 16)));
   const drumM = mask((_, k) => kickBars.has(k)), dropM = mask(bi => bi.kind === "drop");
@@ -1415,7 +1495,7 @@ async function scratch(samples, opts = {}, progress = () => {}) {
   const key = `${NAMES[C.tonic]} ${C.mode}`, chords = C.prog.map(d => { const r_ = (C.tonic + SCALE_OF[C.mode][d]) % 12, third = (SCALE_OF[C.mode][(d + 2) % 7] - SCALE_OF[C.mode][d] + 12) % 12; return NAMES[r_] + (third === 3 ? "m" : ""); });
   log(`  scratch #${seed}: ${C.bpm} BPM, ${key}, ${chords.join(" ")}, ${C.lead} lead, ${lead.length} lead notes, ${vox.length} vocal chops`);
   const chop = { scratch: { seed, bpm: C.bpm, key, chords, lead: C.lead }, bpm: C.bpm, semis: 0, m: 1, stutter, placed: [], phrases: [] };
-  const ctx = { mode: "scratch", tuneCents: 0, A, plan, scales: [], key, scale: [], arrangement: blocks.map(b => `${b.kind}:${b.n}`).join(", "), o: { ...o, bpm: C.bpm }, chop, swing: false };
+  const ctx = { mode: "scratch", tuneCents: 0, A, plan, scales: [], key, scale: [], arrangement: blocks.map(b => `${b.kind}:${b.n}`).join(", "), o: { ...o, bpm: C.bpm }, chop, swing: false, groove: G };
   progress(0.9); await tick();
   const res = mixScore(ctx, score, samples, o);
   progress(1);
@@ -1505,9 +1585,10 @@ async function buildContinuous(stems, samples, an, o, progress, cache) {
     const semis = o.bellTune ? bestKeyShift(bellProf, scaleOf(b.out - 2)) : 0;
     for (const bt of [1, 3]) score.bell.push({ s: step(b.out - 2, bt), g: 0.5, semis });
   }
+  applyGroove(score, barInfo, GROOVES[o.pattern]);
   const arrangement = blocks.map(b => `${b.kind}:${b.src}:${b.n}`).join(", ");
   log(`  the song's 808 sits ${an.tuneCents >= 0 ? "+" : ""}${an.tuneCents} cents from A=440; kicks follow it`);
-  const ctx = { tuneCents: an.tuneCents || 0, A, plan, scales: barInfo.map((_, obi) => scaleOf(obi)), key: `${NAMES[keyTonic]} ${an.key.mode}`, scale: SCALE.map(p => NAMES[p]), arrangement, o };
+  const ctx = { tuneCents: an.tuneCents || 0, A, plan, scales: barInfo.map((_, obi) => scaleOf(obi)), key: `${NAMES[keyTonic]} ${an.key.mode}`, scale: SCALE.map(p => NAMES[p]), arrangement, o, groove: GROOVES[o.pattern] };
   progress(0.85); await tick();
   const r = mixScore(ctx, score, samples, o);
   progress(1);
@@ -1520,11 +1601,14 @@ function mixScore(ctx, score, samples, opts) {
   const o = { ...DEFAULTS, ...opts }, A = ctx.A, { N, N_BARS, BEAT, BAR, OB0, barInfo, blocks, drumM, dropM } = A;
   const STEP = BEAT / 4, t = s => OB0 + s * STEP, barOf = s => Math.min(barInfo.length - 1, Math.max(0, Math.floor(s / 16)));
   const clean = (arr) => arr.filter(e => e.s >= 0 && e.s < N_BARS * 16).sort((a, b) => a.s - b.s);
-  score = { kick: clean(score.kick), bass: clean(score.bass || []), snare: clean(score.snare), hat: clean(score.hat), bell: clean(score.bell) };
+  score = { kick: clean(score.kick), bass: clean(score.bass || []), snare: clean(score.snare), hat: clean(score.hat), bell: clean(score.bell),
+            ...Object.fromEntries(["rumble", "ohat", "perc"].filter(k => score[k]?.length).map(k => [k, clean(score[k])])) };
   const hits = score.kick.map(e => { const bar = barOf(e.s), bi = barInfo[bar]; return { t: t(e.s), s: e.s, pc: ((e.pc % 12) + 12) % 12, scale: ctx.scales[bar], lp: ctx.plan[bar].lp, long: bi.kind === "drop", kind: bi.kind, bar }; });
   const sw = e => ctx.swing && e.s % 4 === 2 ? BEAT / 6 : 0;         // triplet feel: the off-beat 8th on the triplet's last third
   const bassT = score.bass.map(e => t(e.s) + sw(e));                           // a kick ends where the next kick or bass note starts
-  hits.forEach((h, j) => { h.end = Math.min(j + 1 < hits.length ? hits[j + 1].t : h.t + 1, bassT.find(x => x > h.t + 1e-4) ?? Infinity); });
+  const rumbleT = (score.rumble || []).map(e => t(e.s));
+  const lowT = rumbleT.length ? [...bassT, ...rumbleT].sort((a, b) => a - b) : bassT;
+  hits.forEach((h, j) => { h.end = Math.min(j + 1 < hits.length ? hits[j + 1].t : h.t + 1, lowT.find(x => x > h.t + 1e-4) ?? Infinity); });
   const layers = { perc: st2(N), fx: st2(N) };
   const snare = samples._snareF || (samples._snareF = filt2(samples.snare, "high", 200)), hat = samples.hat;
   for (const e of score.snare) place(layers.perc, snare, t(e.s), e.g ?? 0.22);
@@ -1536,7 +1620,14 @@ function mixScore(ctx, score, samples, opts) {
       for (let s = s0 + 8; s < s0 + 14; s++) if (sn.has(s) && sn.has(s + 1)) place(layers.perc, snare, t(s + 0.5), 0.85 * sn.get(s));
     });
   }
-  for (const e of score.hat) place(layers.perc, hat, t(e.s) + sw(e), e.g ?? 0.34);
+  const G = ctx.groove, late = e => e.s % 2 && G?.swing ? (G.swing - 0.5) * 2 * STEP : 0;
+  for (const e of score.hat) place(layers.perc, hat, t(e.s) + sw(e) + late(e), e.g ?? 0.34);
+  for (const e of score.ohat || []) place(layers.perc, voiceHit("ohat"), t(e.s) + sw(e) + late(e), e.g ?? 0.2);
+  for (const e of score.perc || []) {
+    const y = voiceHit(G?.voice || "rim"), at = t(e.s) + sw(e) + late(e), g = e.g ?? 0.26;
+    place(layers.perc, y, at, g);
+    for (let r = 1; G?.echo && r <= 3; r++) place(layers.perc, y, at + 3 * r * STEP, g * Math.pow(0.45, r));
+  }
   const bellSrc = samples._bellF || (samples._bellF = samples.bell.map(c => filt(c, "high", 150, 2)));
   samples._bells = samples._bells || new Map();
   for (const e of score.bell) {
@@ -1560,6 +1651,7 @@ function mixScore(ctx, score, samples, opts) {
     bass808 = bassSrc.map(c => Float32Array.from(c, (v, i) => v * (1 - (1 - dropM[i]) * (1 - dkB[i]))));
   }
   if (score.bass.length) { const b = renderBass(score.bass, meta, o); for (let c = 0; c < 2; c++) for (let i = 0; i < N; i++) bass808[c][i] += b[c][i]; }
+  if (score.rumble?.length) { const r = renderRumble(score.rumble, meta, o, score.rumble.map(e => t(e.s))); for (let c = 0; c < 2; c++) for (let i = 0; i < N; i++) bass808[c][i] += r[c][i]; }
   const L = { bed, bass808, vocals: vox, perc: layers.perc, fx: layers.fx };
   L.kick = kickBus;
   score.kick.forEach((e, i) => { e.hz = hits[i].hz; });                // the frequency actually played, for MIDI
@@ -1999,13 +2091,16 @@ function encodeMidi(meta) {
   tracks.push(track("snare", sc.snare.map(e => [e.s * ST, e.s * ST + ST, 9, 38, vel(e.g ?? 0.22, 0.25)])));
   tracks.push(track("hats", sc.hat.map(e => [e.s * ST, e.s * ST + ST, 9, 42, vel(e.g ?? 0.34, 0.34)])));
   tracks.push(track("bell", sc.bell.map(e => [e.s * ST, e.s * ST + 4 * ST, 1, 64 + (e.semis ?? 0), vel(e.g ?? 0.5, 0.5)])));
+  if (sc.rumble?.length) tracks.push(track("rumble", sc.rumble.map(e => [e.s * ST, e.s * ST + ST, 3, 24 + pcOf(e.pc), 100])));
+  if (sc.ohat?.length) tracks.push(track("open hat", sc.ohat.map(e => [e.s * ST, e.s * ST + ST, 9, 46, vel(e.g ?? 0.2, 0.2)])));
+  if (sc.perc?.length) tracks.push(track("perc", sc.perc.map(e => [e.s * ST, e.s * ST + ST, 9, 37, vel(e.g ?? 0.26, 0.26)])));
   const hdr = [...str("MThd"), 0, 0, 0, 6, 0, 1, 0, tracks.length, PPQ >> 8, PPQ & 255];
   return new Uint8Array([...hdr, ...tracks.flat()]).buffer;
 }
 /** Read a MIDI file back into a score (as written by encodeMidi, or edited in a DAW at the same tempo). */
 function decodeMidi(buf) {
   const b = new Uint8Array(buf), u32 = i => (b[i] << 24 | b[i + 1] << 16 | b[i + 2] << 8 | b[i + 3]) >>> 0;
-  const ppq = (b[12] << 8) | b[13], ST = ppq / 4, score = { kick: [], bass: [], snare: [], hat: [], bell: [] };
+  const ppq = (b[12] << 8) | b[13], ST = ppq / 4, score = { kick: [], bass: [], snare: [], hat: [], bell: [], rumble: [], ohat: [], perc: [] };
   let p = 14;
   while (p + 8 <= b.length) {
     const len = u32(p + 4), end = p + 8 + len; let q = p + 8, t = 0, run = 0, name = "";
@@ -2017,7 +2112,10 @@ function decodeMidi(buf) {
       run = st; const hi = st & 0xf0, ch = st & 15, d1 = b[q++], d2 = (hi === 0xc0 || hi === 0xd0) ? 0 : b[q++];
       if (hi !== 0x90 || d2 === 0) continue;
       const s = Math.round(t / ST), g = d2 / 110;
-      if (ch === 9 || /snare|hat|drum/.test(name)) { if (d1 === 38 || d1 === 40) score.snare.push({ s, g: g * 0.25 }); else if (d1 === 42 || d1 === 44 || d1 === 46) score.hat.push({ s, g: g * 0.34 }); else if (d1 === 36 || d1 === 35) score.kick.push({ s, pc: 2 }); }
+      if (name === "rumble") score.rumble.push({ s, pc: ((d1 % 12) + 12) % 12 });
+      else if (name === "open hat") score.ohat.push({ s, g: g * 0.2 });
+      else if (name === "perc") score.perc.push({ s, g: g * 0.26 });
+      else if (ch === 9 || /snare|hat|drum/.test(name)) { if (d1 === 38 || d1 === 40) score.snare.push({ s, g: g * 0.25 }); else if (d1 === 42 || d1 === 44 || d1 === 46) score.hat.push({ s, g: g * 0.34 }); else if (d1 === 36 || d1 === 35) score.kick.push({ s, pc: 2 }); }
       else if (/bass/.test(name) || ch === 2) score.bass.push({ s, pc: ((d1 % 12) + 12) % 12 });
       else if (/bell/.test(name) || ch === 1) score.bell.push({ s, g: g * 0.5, semis: d1 - 64 });
       else score.kick.push({ s, pc: ((d1 % 12) + 12) % 12 });
@@ -2037,6 +2135,6 @@ function encodeWav(st, sr = SR) {
   return b;
 }
 
-const API = { SR, NAMES, DEFAULTS, LOG, separate, separateModel, analyze, scratch, autoArrange, parseArrangement, build, mixScore, renderKick, encodeMidi, decodeMidi, shuffleArrangement, master, previewTone, encodeWav, lufs, resample, repitch, stretch, fft, yinTrack, mono };
+const API = { SR, NAMES, DEFAULTS, GROOVES, LOG, separate, separateModel, analyze, scratch, autoArrange, parseArrangement, build, mixScore, renderKick, encodeMidi, decodeMidi, shuffleArrangement, master, previewTone, encodeWav, lufs, resample, repitch, stretch, fft, yinTrack, mono };
 if (typeof module !== "undefined" && module.exports) module.exports = API; else root.REMIX = API;
 })(typeof self !== "undefined" ? self : this);

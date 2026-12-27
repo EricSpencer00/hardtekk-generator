@@ -131,6 +131,16 @@ mode's form, groove, kick, fx and master. Headless:
 **Continuous mode** (the mode selector) is the previous engine: the whole
 song sped up on its detected beat grid with new drums on top.
 
+**Techno grooves.** "drop groove" (under advanced) also offers six standard
+drum patterns: dub techno 122, minimal / detroit 126, peak-time 132,
+hardgroove 138 with swing, industrial 142 and schranz 155 BPM. A drop then
+plays that pattern's kick, rumble, clap, hat, open hat and percussion rows in
+place of the default kick, off-beat bass, clap and hat; the rest of the track
+stays. With bpm on "auto", make one and chop mode take the pattern's tempo
+(continuous mode keeps the song's). Rumble, open hat, rim, conga and metal are
+synthesized, and show as extra lanes in the drum editor and MIDI export.
+Headless: `node tools/remix_node.js out.wav --scratch 42 --set=pattern=schranz`.
+
 Both: double bells, impacts, echo throws, tape stop, fades, a blown-out
 master, and the embellishments (`fx`, on by default), all synthesized and on
 the kicks' grid: a noise sweep across each build, its roll from quarters to
