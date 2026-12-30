@@ -121,13 +121,19 @@ input[type=checkbox] { appearance: auto; -webkit-appearance: checkbox; opacity: 
               <label class="ctl"><span class="label">mode</span>
                 <select id="mode"><option value="chop" selected>chop</option><option value="continuous">continuous</option></select></label>
               <label class="ctl"><span class="label">bpm</span>
-                <select id="bpm"><option value="auto" selected>auto</option><option>160</option><option>170</option><option>175</option><option>180</option><option>185</option><option>190</option></select></label>
+                <select id="bpm"><option value="auto" selected>auto</option><option>155</option><option>160</option><option>165</option><option>170</option><option>175</option><option>180</option><option>185</option><option>190</option><option>195</option><option>200</option></select></label>
               <label class="ctl"><span class="label">pitch</span>
                 <select id="semis">
                   <option value="0">original</option><option value="2">+2 st</option><option value="3">+3 st</option>
                   <option value="4" selected>+4 st</option><option value="5">+5 st</option><option value="7">+7 st</option>
                 </select></label>
-              <label class="ctl"><span class="label">drop groove</span>
+              <label class="ctl" id="groove-ctl"><span class="label">drop groove</span>
+                <select id="groove">
+                  <option value="auto" selected>auto</option><option value="long">long kick</option><option value="late">late sub</option>
+                  <option value="double">double</option>
+                  <option value="gallop">gallop</option><option value="roll">roll</option><option value="skip">skip</option><option value="eighths">8ths</option><option value="classic">classic</option>
+                </select></label>
+              <label class="ctl" id="pattern-ctl"><span class="label">kick pattern</span>
                 <select id="pattern">
                   <option value="alt" selected>x x x x &middot; x x xxx</option>
                   <option value="tekk">x x xxx every bar</option>
@@ -178,6 +184,13 @@ input[type=checkbox] { appearance: auto; -webkit-appearance: checkbox; opacity: 
                 <option value="cc0/catfox-hard-tekk-kick-1.wav">cat-fox hard tekk</option>
                 <option value="cc0/cyclez-hardtek-kick.wav">cyclez hardtek</option>
                 <option value="cc0/arctis-hardstyle-kick-20.wav">arctis hardstyle 20</option>
+                <option value="cc0/pizzahawaii-tekk-kick.wav">Pizza_hawaii99 tekk</option>
+                <option value="cc0/catfox-hard-tekk-kick-2.wav">cat-fox hard tekk 2</option>
+                <option value="cc0/catfox-pvc-kick-2.wav">cat-fox PVC</option>
+                <option value="cc0/ka1-192er-kick.wav">KA1 192er</option>
+                <option value="cc0/schwartzerkrieger-hardstyle-kick-c.wav">SchwartzerKrieger hardstyle</option>
+                <option value="cc0/hard3eat-gabber-kick.wav">Hard3eat gabber</option>
+                <option value="cc0/kurlyjoe-hardcore-kick-175.wav">Kurlyjoe hardcore</option>
               </select></label>
             <div class="row">
               <label class="ctl"><span class="label">kick tone</span><select id="k-tone"><option value="dark" selected>dark</option><option value="punch">punch</option></select></label>
@@ -213,7 +226,7 @@ input[type=checkbox] { appearance: auto; -webkit-appearance: checkbox; opacity: 
           <h2>Render</h2>
           <div class="rack-body">
             <div class="strip">
-              <label>LUFS <input type="range" id="lufs" min="-12" max="-4" step="0.5" value="-5.5"><output id="lufs-v">-5.5</output></label>
+              <label>LUFS <input type="range" id="lufs" min="-12" max="-4" step="0.5" value="-7"><output id="lufs-v">-7</output></label>
             </div>
             <div class="row"><button class="go" id="render">render wav</button></div>
             <details>

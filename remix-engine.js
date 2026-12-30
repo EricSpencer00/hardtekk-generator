@@ -930,12 +930,13 @@ const DEFAULTS = {
   bpm: "auto",              // chop mode's tempo: "auto" (tempoFit) or a number
   semis: 4,                 // pitch up (chop) / speed up (continuous: +4 st = 140 -> 176 BPM, v10 B)
   pattern: "alt",           // drops: four on the floor, then x x xxx (2-bar cycle)
+  groove: "auto",           // drops: a GROOVES family, "kick|sub[|clap|hat]" step strings, "auto", or "classic" (pattern + off-beat bass an octave up)
   h16: true,                // 16th hats in the drops
   tailLp: 900, buzz: 0.05,  // kick tone: tail low-pass, how much buzz survives the attack
   kickDrive: 2.0,           // tanh drive on the generated tail (harmonics of a tuned note stay in key)
   matchEq: true,            // EQ the master toward the hardtekk reference balance
   kickTune: 0,              // manual offset in semitones on every kick note
-  targetLufs: -5.5,
+  targetLufs: -7,           // the 100 releases: -6.9 median, -9.4 to -4.5 for the middle half
   arrangement: "",          // empty = automatic
   fadeInBars: 2, fadeOutBars: 8,
   risers: true, impacts: true, echo: true, tapeStop: true,
@@ -1089,10 +1090,32 @@ const K4 = "x...x...x...x...", OFF = "..x...x...x...x.", BB = "....x.......x..."
 const TEMPLATES = {
   intro: [[0, 8, { kick: K4, hat: OFF }]],
   build: [[0, 4, { kick: K4, hat: OFF, snare: BB }], [4, -2, { kick: K4, hat: OFF, roll: S8, fill: 1 }], [-2, -1, { kick: S8, hat: OFF, roll: S16, fill: 1 }], [-1, 0, { roll: S16, fill: 1 }]],
-  drop: [[0, 8, { kick: K4, bass: OFF, snare: BB, hat: OFF }], [8, 16, { kick: K4, bass: OFF, snare: BB, hat: OFF, h16: 1 }]],
+  drop: [[0, 8, { kick: K4, bass: OFF, snare: BB, hat: OFF }], [8, 0, { kick: K4, bass: OFF, snare: BB, hat: OFF, h16: 1 }]],
   break: [[0, -1, {}], [-1, 0, { roll: "............xxxx", fill: 1 }]],
   outro: [[0, 8, { kick: K4, hat: OFF }]],
 };
+/** The drops' low end, measured from 100 hardtekk releases: kick and sub are one voice on one note, looping every beat.
+ *  Per 16th: "x" a hit, "=" held, "." silent. A kick where the sub rests is thin (click only, no low end).
+ *  w: how many of the 100 fall nearest each family. */
+const GROOVES = {
+  long: { kick: "x...", sub: "x==.", w: 24 },      // one kick per beat, its tail held for three 16ths, then a gap
+  late: { kick: "x...", sub: ".x==", w: 19 },      // click on the beat, the sub blooms on the second 16th
+  double: { kick: "x...", sub: "xx==", w: 17 },    // a short low kick, then the sub
+  gallop: { kick: "x...", sub: ".x.x", w: 14 },    // click, sub on the 2nd and 4th 16ths
+  roll: { kick: "x...", sub: ".xx=", w: 9 },       // click, sub on the 2nd and 3rd
+  skip: { kick: "x.x.", sub: "x=.x", w: 9 },       // held, a gap, a pickup into the next beat
+  eighths: { kick: "x...", sub: "x=x=", w: 8 },    // kick, then the same note on the off-beat
+};
+/** Weighted pick from [value, weight] pairs. */
+const weighted = (pairs, u) => { let x = u * pairs.reduce((a, p) => a + p[1], 0); for (const [v, w] of pairs) if ((x -= w) < 0) return v; return pairs[pairs.length - 1][0]; };
+/** A groove option as 16-step lanes, or null for "classic". Throws on a malformed one. */
+function parseGroove(g) {
+  if (g === "classic") return null;
+  const G = GROOVES[g] || (([kick, sub, snare, hat]) => ({ kick, sub, snare, hat }))(String(g).split("|"));
+  const lane = (v, k) => { if (v === undefined || v === "") return undefined; if (!/^[x=.]+$/.test(v) || 16 % v.length) throw new Error(`groove: bad ${k} lane "${v}"`); return v.repeat(16 / v.length); };
+  if (!G.kick || !G.sub) throw new Error(`unknown groove "${g}"`);
+  return { kick: lane(G.kick, "kick"), sub: lane(G.sub, "sub"), snare: lane(G.snare, "clap"), hat: lane(G.hat, "hat") };
+}
 /** With fx: the build's roll starts as quarters (with the backbeat) two bars earlier: quarters, 8ths, 16ths, then 32nds (mixScore). */
 const FX_ROWS = [[-6, -4, { roll: "x.......x......." }]];
 const FORM = { full: "intro:8, build:8, drop:16, break:8, build:8, drop:16, outro:8", short: "intro:8, build:8, drop:16, outro:8" };
@@ -1119,7 +1142,8 @@ function tempoFit(Ps, P0, bpm, semis) {
 /** The groove: the section templates as a score; kick and bass play each bar's root (roots[bar].pc). */
 function grooveScore(blocks, roots, o, triplet) {
   const score = { kick: [], bass: [], snare: [], hat: [], bell: [] }, plan = [];
-  const TEKK = "x...x...x.x.x...", FILL = "x...x...x.x.x.x.";
+  const TEKK = "x...x...x.x.x...", FILL = "x...x...x.x.x.x.", G = parseGroove(o.groove === "auto" ? "long" : o.groove);
+  const held = (lane, s) => { let n = 1; while (s + n < 16 && lane[s + n] === "=") n++; return n; };
   for (const b of blocks) {
     const rows = [...(o.fx && b.kind === "build" && b.n >= 8 ? FX_ROWS : []), ...(TEMPLATES[b.kind] || [])].map(([a, e, pat]) => [a < 0 ? b.n + a : a, e <= 0 ? b.n + e : e, pat]);
     const r0 = Math.min(b.n, ...rows.filter(r => r[2].roll).map(r => r[0]));
@@ -1127,19 +1151,24 @@ function grooveScore(blocks, roots, o, triplet) {
       const bar = b.out + i, pc = roots[bar].pc, lane = {};
       for (const [a, e, pat] of rows) if (i >= a && i < e) Object.assign(lane, pat);
       if (b.kind === "drop" && lane.kick) {
-        if (o.pattern === "tekk" || (o.pattern === "alt" && i % 2)) lane.kick = TEKK;
-        if (i % 8 === 7 && i + 1 < b.n) { lane.kick = FILL; lane.fill = 1; if (o.fx) lane.dfill = 1; }
+        if (G) { lane.kick = G.kick; lane.sub = G.sub; delete lane.bass; if (G.snare) lane.snare = G.snare; if (G.hat) { lane.hat = G.hat; delete lane.h16; } }
+        else if (o.pattern === "tekk" || (o.pattern === "alt" && i % 2)) lane.kick = TEKK;
+        if (i % 8 === 7 && i + 1 < b.n) { lane.kick = FILL; delete lane.sub; lane.fill = 1; if (o.fx) lane.dfill = 1; }
       }
       if (o.fx && b.kind === "build" && i === b.n - 1 && lane.roll) lane.roll = lane.roll.slice(0, 14) + "..";   // the gap before the drop
       const x = (k, s) => !!lane[k] && lane[k][s] === "x";
       for (let s = 0; s < 16; s++) {
         const st = bar * 16 + s;
-        if (x("kick", s)) score.kick.push({ s: st, pc });
+        if (lane.sub) {
+          const low = x("sub", s);
+          if (x("kick", s)) score.kick.push(low ? { s: st, pc, len: held(lane.sub, s) } : { s: st, pc, len: 1, thin: true });
+          else if (low) score.bass.push({ s: st, pc, len: held(lane.sub, s) });
+        } else if (x("kick", s)) score.kick.push({ s: st, pc });
         if (x("bass", s) && !x("kick", s)) score.bass.push({ s: st, pc });
-        if (x("snare", s)) score.snare.push({ s: st, g: 0.22 });
+        if (x("snare", s)) score.snare.push(lane.sub ? { s: st, g: 0.22, clap: 0.3 } : { s: st, g: 0.22 });
         if (x("roll", s)) score.snare.push({ s: st, g: 0.06 + 0.24 * Math.pow(((i - r0) * 16 + s) / ((b.n - r0) * 16), 1.5) });
-        if (x("hat", s)) score.hat.push({ s: st, g: 0.34 });
-        if (lane.h16 && o.h16 && !triplet && s % 2) score.hat.push({ s: st, g: 0.13 });
+        if (x("hat", s)) score.hat.push(lane.sub ? { s: st, g: 0.2, open: true } : { s: st, g: 0.34 });
+        if (lane.h16 && o.h16 && !triplet && s % 2) score.hat.push({ s: st, g: lane.sub ? 0.08 : 0.13 });
         if (lane.dfill && s >= 13) score.snare.push({ s: st, g: 0.12 + 0.05 * (s - 13) });   // drop fill: three 16ths into the next phrase
       }
       const lp = b.kind === "intro" ? 200 * Math.pow(2, 0.6 * i) : b.kind === "outro" && i >= b.n - 4 ? 3000 * Math.pow(2, -0.8 * (i - b.n + 5)) : null;
@@ -1279,12 +1308,21 @@ const PROGS = { minor: [[0, 5, 2, 6], [0, 6, 5, 6], [0, 3, 5, 4], [5, 6, 0, 0], 
 /** Vowel formants (Hz, bandwidth Hz), a little above an adult voice's. */
 const VOWELS = { a: [[800, 90], [1200, 110], [2700, 160]], e: [[560, 70], [1950, 100], [2700, 160]], i: [[300, 60], [2500, 100], [3300, 170]],
                  o: [[600, 80], [900, 90], [2600, 160]], u: [[330, 60], [920, 90], [2500, 160]] };
+/** From 100 hardtekk releases: tempo, the low note (MIDI) the kick sits on, and forms whose first drop, drop
+ *  length (16 or 32 bars) and share of bars with drums on match them. */
+const TEMPOS = [[150, 4], [155, 5], [160, 10], [165, 11], [170, 18], [175, 8], [180, 19], [185, 6], [190, 9], [195, 5], [200, 5]];
+const LOW_NOTES = [[26, 7], [27, 7], [28, 10], [29, 10], [30, 14], [31, 18], [32, 17], [33, 6], [34, 2], [35, 3], [36, 2]];
+const FORMS = ["intro:8, drop:16, build:8, drop:32, break:8, build:8, drop:32, outro:8",
+               "intro:8, build:8, drop:32, break:8, build:8, drop:32, outro:8",
+               "intro:8, drop:32, break:8, build:8, drop:32, outro:8"];
 /** The track's material, from the seed: key, tempo, a 4-bar chord loop, a 4-bar hook (call and answer) and four 2-bar
  *  vocal-chop figures. Notes are {s: 16th step in the 4-bar loop, len: steps, deg: scale degree from the tonic}. */
 function compose(seed, bpmOpt) {
   const r = mulberry((seed * 2654435761) ^ 0x9E3779B1), pick = a => a[Math.floor(r() * a.length)];
-  const mode = r() < 0.75 ? "minor" : "major", tonic = Math.floor(r() * 12), prog = pick(PROGS[mode]);
-  const bpm = +bpmOpt > 0 ? +bpmOpt : 168 + Math.floor(r() * 15), lead = r() < 0.6 ? "supersaw" : "pluck";
+  const mode = r() < 0.68 ? "minor" : "major", tonic = weighted(LOW_NOTES, r()) % 12, prog = pick(PROGS[mode]);
+  const bpm = +bpmOpt > 0 ? +bpmOpt : weighted(TEMPOS, r()), groove = weighted(Object.entries(GROOVES).map(([k, g]) => [k, g.w]), r()), form = pick(FORMS);
+  const u = r(), walk = u < 0.44 ? [0, 0, 0, 0] : u < 0.68 ? [0, 0, prog[2] || prog[1], prog[2] || prog[1]] : prog;   // the kick's root: 44 of 100 never leave it, 24 use two notes
+  const lead = r() < 0.6 ? "supersaw" : "pluck";
   const near = (d, set) => { const c = []; for (const x of set) for (let o = -14; o <= 14; o += 7) c.push(x + o); c.sort((a, b) => Math.abs(a - d) - Math.abs(b - d)); return c; };
   const tones = bar => [0, 2, 4].map(k => prog[bar % 4] + k);
   const clamp = d => Math.max(-2, Math.min(9, d));
@@ -1308,7 +1346,7 @@ function compose(seed, bpmOpt) {
     const deg = line(st, prog[0] + 2, 0, false).map(d => d - 7), vw = st.map(() => pick(vowels));
     chops.push(st.map((s, k) => ({ s, len: Math.min(2, (st[k + 1] ?? 32) - s), deg: deg[k], vowel: vw[k], hard: r() < 0.4 })));
   }
-  return { seed, mode, tonic, bpm, prog, lead, hook, chops, midi: d => 60 + tonic + SCALE_OF[mode][((d % 7) + 7) % 7] + 12 * Math.floor(d / 7) };
+  return { seed, mode, tonic, bpm, groove, form, walk, prog, lead, hook, chops, midi: d => 60 + tonic + SCALE_OF[mode][((d % 7) + 7) % 7] + 12 * Math.floor(d / 7) };
 }
 const polySaw = (ph, dt) => { let v = 2 * ph - 1; if (ph < dt) { const t = ph / dt; v -= t + t - t * t - 1; } else if (ph > 1 - dt) { const t = (ph - 1) / dt; v -= t * t + t + t + 1; } return v; };
 /** Detuned saws into a stereo bus: {t, dur, midi, g} notes. "supersaw": 7 voices, held; "pluck": 3 voices, decaying
@@ -1355,8 +1393,11 @@ const scaleTo = (y, a, e, db) => { const m = mono(y), cur = rmsDb(m, Math.max(0,
  *  Every note starts on a 16th step of the grid. */
 async function scratch(samples, opts = {}, progress = () => {}) {
   const o = { ...DEFAULTS, ...opts }, seed = Math.max(1, Math.floor(+o.seed || 1)), C = compose(seed, o.bpm);
+  if (o.groove === "auto") o.groove = C.groove;
+  if (o.tonic !== undefined) C.tonic = ((+o.tonic % 12) + 12) % 12;
+  const given = o.roots !== undefined && String(o.roots).split(",").map(x => ((+x % 12) + 12) % 12);   // the kick's pitch class per bar, looping
   const T = 60 / C.bpm, BEAT = T, BAR = 4 * T, STEP = T / 4, OB0 = 0.05;
-  const sections = parseArrangement(o.arrangement || FORM.full);
+  const sections = parseArrangement(o.arrangement || C.form);
   let ob = 0; const blocks = sections.map(s => { const b = { ...s, src: 0, out: ob }; ob += s.n; return b; });
   const N_BARS = ob, N = Math.round((OB0 + N_BARS * BAR + 3) * SR), ot = (bar, b = 0) => OB0 + bar * BAR + b * BEAT, st = (bar, s) => ot(bar) + s * STEP;
   const barInfo = []; for (const b of blocks) for (let i = 0; i < b.n; i++) barInfo.push({ block: b.name, kind: b.kind, idx: i, n: b.n });
@@ -1398,13 +1439,13 @@ async function scratch(samples, opts = {}, progress = () => {}) {
   // tone and level: lead and pad above the kick's range, the pad dark; levels set in the first drop
   const d1 = drops[0] || blocks[0], a = Math.round(ot(d1.out) * SR), e = Math.round(ot(d1.out + d1.n) * SR);
   const leadF = leadB.map(c => filt(filt(c, "high", 180, 2), "low", C.lead === "pluck" ? 9000 : 6500, 2)), padF = padB.map(c => filt(filt(c, "high", 140, 4), "low", 2200, 2));
-  scaleTo(leadF, a, e, -15); scaleTo(padF, Math.round(ot(blocks[0].out) * SR), Math.round(ot(blocks[0].out + blocks[0].n) * SR), -22);
-  const voxF = scaleTo(voxB.map(c => filt(c, "high", 150, 2)), a, e, -14);
+  scaleTo(leadF, a, e, -23); scaleTo(padF, Math.round(ot(blocks[0].out) * SR), Math.round(ot(blocks[0].out + blocks[0].n) * SR), -22);
+  const voxF = scaleTo(voxB.map(c => filt(c, "high", 150, 2)), a, e, -23);
   const intro = blocks.find(b => b.kind === "intro");                       // the intro filters in
   if (intro) for (const c of [...leadF, ...padF]) svf(c, Math.round(ot(intro.out) * SR), Math.round(ot(intro.out + intro.n) * SR), i => 250 * Math.pow(60, (i / SR - ot(intro.out)) / (intro.n * BAR)), "lp");
   const bed = leadF.map((c, k) => Float32Array.from(c, (v, i) => v + padF[k][i]));
   // roots, groove, masks: as chop mode
-  const roots = barInfo.map((_, bar) => ({ pc: (C.tonic + SCALE_OF[C.mode][C.prog[bar % 4]]) % 12, how: "chord" }));
+  const roots = barInfo.map((_, bar) => ({ pc: given ? given[bar % given.length] : (C.tonic + SCALE_OF[C.mode][C.walk[bar % 4]]) % 12, how: "chord" }));
   const { score, plan } = grooveScore(blocks, roots, o, false);
   const mask = pred => { const mk = zeros(N); barInfo.forEach((bi, k) => { if (pred(bi, k)) mk.fill(1, Math.round((ot(k) - 0.005) * SR), Math.min(N, Math.round((ot(k + 1) - 0.005) * SR))); }); return smooth(mk, Math.round(0.012 * SR)); };
   const kickBars = new Set(score.kick.map(x => Math.floor(x.s / 16)));
@@ -1413,8 +1454,8 @@ async function scratch(samples, opts = {}, progress = () => {}) {
   const { voxComp, act } = vocalBus(voxF, dropM);
   const A = { blocks, barInfo, N, N_BARS, BEAT, BAR, OB0, ot, drumM, dropM, bedPre: bed, bedPres: bed.map(c => band(c, 900, 4200)), voxComp, act, sweeps };
   const key = `${NAMES[C.tonic]} ${C.mode}`, chords = C.prog.map(d => { const r_ = (C.tonic + SCALE_OF[C.mode][d]) % 12, third = (SCALE_OF[C.mode][(d + 2) % 7] - SCALE_OF[C.mode][d] + 12) % 12; return NAMES[r_] + (third === 3 ? "m" : ""); });
-  log(`  scratch #${seed}: ${C.bpm} BPM, ${key}, ${chords.join(" ")}, ${C.lead} lead, ${lead.length} lead notes, ${vox.length} vocal chops`);
-  const chop = { scratch: { seed, bpm: C.bpm, key, chords, lead: C.lead }, bpm: C.bpm, semis: 0, m: 1, stutter, placed: [], phrases: [] };
+  log(`  scratch #${seed}: ${C.bpm} BPM, ${key}, ${chords.join(" ")}, ${o.groove} groove, ${C.lead} lead, ${lead.length} lead notes, ${vox.length} vocal chops`);
+  const chop = { scratch: { seed, bpm: C.bpm, key, chords, groove: o.groove, lead: C.lead }, bpm: C.bpm, semis: 0, m: 1, stutter, placed: [], phrases: [] };
   const ctx = { mode: "scratch", tuneCents: 0, A, plan, scales: [], key, scale: [], arrangement: blocks.map(b => `${b.kind}:${b.n}`).join(", "), o: { ...o, bpm: C.bpm }, chop, swing: false };
   progress(0.9); await tick();
   const res = mixScore(ctx, score, samples, o);
@@ -1521,13 +1562,14 @@ function mixScore(ctx, score, samples, opts) {
   const STEP = BEAT / 4, t = s => OB0 + s * STEP, barOf = s => Math.min(barInfo.length - 1, Math.max(0, Math.floor(s / 16)));
   const clean = (arr) => arr.filter(e => e.s >= 0 && e.s < N_BARS * 16).sort((a, b) => a.s - b.s);
   score = { kick: clean(score.kick), bass: clean(score.bass || []), snare: clean(score.snare), hat: clean(score.hat), bell: clean(score.bell) };
-  const hits = score.kick.map(e => { const bar = barOf(e.s), bi = barInfo[bar]; return { t: t(e.s), s: e.s, pc: ((e.pc % 12) + 12) % 12, scale: ctx.scales[bar], lp: ctx.plan[bar].lp, long: bi.kind === "drop", kind: bi.kind, bar }; });
+  const hits = score.kick.map(e => { const bar = barOf(e.s), bi = barInfo[bar]; return { t: t(e.s), s: e.s, pc: ((e.pc % 12) + 12) % 12, scale: ctx.scales[bar], lp: ctx.plan[bar].lp, long: bi.kind === "drop", kind: bi.kind, bar, len: e.len, thin: e.thin }; });
   const sw = e => ctx.swing && e.s % 4 === 2 ? BEAT / 6 : 0;         // triplet feel: the off-beat 8th on the triplet's last third
-  const bassT = score.bass.map(e => t(e.s) + sw(e));                           // a kick ends where the next kick or bass note starts
-  hits.forEach((h, j) => { h.end = Math.min(j + 1 < hits.length ? hits[j + 1].t : h.t + 1, bassT.find(x => x > h.t + 1e-4) ?? Infinity); });
+  const bassT = score.bass.map(e => t(e.s) + sw(e));                           // a kick ends where the next kick or bass note starts; a thin kick is only a click, the sub holds through it
+  hits.forEach((h, j) => { const nx = hits.slice(j + 1, j + 17).find(x => !x.thin || h.thin); h.end = Math.min(nx ? nx.t : h.t + 1, bassT.find(x => x > h.t + 1e-4) ?? Infinity, h.len ? h.t + h.len * STEP : Infinity); });
   const layers = { perc: st2(N), fx: st2(N) };
   const snare = samples._snareF || (samples._snareF = filt2(samples.snare, "high", 200)), hat = samples.hat;
   for (const e of score.snare) place(layers.perc, snare, t(e.s), e.g ?? 0.22);
+  if (samples.clap) for (const e of score.snare) if (e.clap) place(layers.perc, samples.clap, t(e.s), e.clap);
   if (o.fx) {                                                           // a build's roll goes to 32nds over its last bar's third beat
     const sn = new Map(score.snare.map(e => [e.s, e.g ?? 0.22]));
     blocks.forEach((b, i) => {
@@ -1536,7 +1578,7 @@ function mixScore(ctx, score, samples, opts) {
       for (let s = s0 + 8; s < s0 + 14; s++) if (sn.has(s) && sn.has(s + 1)) place(layers.perc, snare, t(s + 0.5), 0.85 * sn.get(s));
     });
   }
-  for (const e of score.hat) place(layers.perc, hat, t(e.s) + sw(e), e.g ?? 0.34);
+  for (const e of score.hat) place(layers.perc, e.open && samples.openHat || hat, t(e.s) + sw(e), e.g ?? 0.34);
   const bellSrc = samples._bellF || (samples._bellF = samples.bell.map(c => filt(c, "high", 150, 2)));
   samples._bells = samples._bells || new Map();
   for (const e of score.bell) {
@@ -1544,12 +1586,13 @@ function mixScore(ctx, score, samples, opts) {
     place(layers.fx, samples._bells.get(k), t(e.s), e.g ?? 0.5);
   }
   // bed and vocals: duck on the kicks, dip 1-4 kHz under the rapper, then the filter sweeps
-  const kickTimes = hits.map(h => h.t), dk25 = duck(N, kickTimes, 0.25, 0.09), dk12 = duck(N, kickTimes, 0.12, 0.07);
+  const kickTimes = hits.map(h => h.t), dk25 = duck(N, kickTimes, ctx.mode === "scratch" ? 0.6 : 0.25, 0.09), dk12 = duck(N, kickTimes, ctx.mode === "scratch" ? 0.6 : 0.12, 0.07);
   const lift = Math.pow(10, 4.5 / 20) - 1, act = A.act;
   const bed = A.bedPre.map((c, ci) => { const p = A.bedPres[ci], y = zeros(N); for (let i = 0; i < N; i++) y[i] = (c[i] - p[i] * 0.55 * act[i]) * (1 - drumM[i] * (1 - dk25[i])); return y; });
   for (const [a, e, f0, f1, pw, kind] of A.sweeps) for (const c of bed) svf(c, a, e, i => f0 * Math.pow(f1 / f0, Math.pow((i - a) / (e - a), pw)), kind);
   const vox = A.voxComp.map(c => { const y = zeros(N); for (let i = 0; i < N; i++) y[i] = c[i] * (1 - drumM[i] * (1 - dk12[i])) * (1 + dropM[i] * lift) * 1.15; return y; });
-  const meta = { tuneCents: ctx.tuneCents, blocks, barInfo, plan: ctx.plan, hits, OB0, BEAT, BAR, N, N_BARS, bpm: 60 / BEAT, key: ctx.key, scale: ctx.scale, arrangement: ctx.arrangement, score, mode: ctx.mode, chop: ctx.chop, swing: !!ctx.swing };
+  const meta = { tuneCents: ctx.tuneCents, blocks, barInfo, plan: ctx.plan, hits, OB0, BEAT, BAR, N, N_BARS, bpm: 60 / BEAT, key: ctx.key, scale: ctx.scale, arrangement: ctx.arrangement, score, mode: ctx.mode, chop: ctx.chop, swing: !!ctx.swing,
+    oneVoice: ctx.oneVoice ?? (ctx.oneVoice = score.kick.some(e => e.len)) };   // kick and sub are one voice (GROOVES)
   const kickBus = renderKick(samples, meta, o, act);                   // first: the bass ends where each kick starts
   let bass808 = st2(N);
   if (!ctx.mode) {                                                      // continuous: the song's 808, or a dark sub playing its line
@@ -1562,6 +1605,11 @@ function mixScore(ctx, score, samples, opts) {
   if (score.bass.length) { const b = renderBass(score.bass, meta, o); for (let c = 0; c < 2; c++) for (let i = 0; i < N; i++) bass808[c][i] += b[c][i]; }
   const L = { bed, bass808, vocals: vox, perc: layers.perc, fx: layers.fx };
   L.kick = kickBus;
+  if (meta.oneVoice) {                                                  // levelled together, so a groove's own kick/sub balance survives
+    const d1 = blocks.find(b => b.kind === "drop") || blocks[0], a = Math.round((OB0 + d1.out * BAR) * SR), e = Math.round((OB0 + (d1.out + d1.n) * BAR) * SR);
+    const sum = Float32Array.from(kickBus[0], (v, i) => 0.5 * (v + kickBus[1][i] + bass808[0][i] + bass808[1][i])), g = Math.pow(10, (-9 - rmsDb(sum, a, e)) / 20);
+    if (isFinite(g)) for (const c of [...kickBus, ...bass808]) for (let i = 0; i < N; i++) c[i] *= g;
+  }
   score.kick.forEach((e, i) => { e.hz = hits[i].hz; });                // the frequency actually played, for MIDI
   L.sfx = st2(N);
   applyEffects(L, meta, o);
@@ -1737,12 +1785,14 @@ function embellish(L, meta, o) {
 }
 
 /** The kick layer alone, so the UI can retune it without rebuilding everything. */
+const TEKK_LO = 36;                      // a groove's kick and sub sit in 36-72 Hz (the 100 tracks: 40-65)
 const _kickCache = new Map();
 function renderKick(samples, meta, opts, act = null) {
   const o = { ...DEFAULTS, ...opts }, N = meta.N;
   const noteHz = pc => {                                               // folded into the bass window, at the song's tuning
     let hz = 32.703 * Math.pow(2, (((pc % 12) + 12) % 12) / 12 + (meta.tuneCents || 0) / 1200);
-    while (hz >= o.bassHi) hz /= 2; while (hz < o.bassLo) hz *= 2; return hz;
+    const lo = meta.oneVoice ? TEKK_LO : o.bassLo, hi = meta.oneVoice ? 2 * TEKK_LO : o.bassHi;
+    while (hz >= hi) hz /= 2; while (hz < lo) hz *= 2; return hz;
   };
   if (o.kickClick === "synth" && !samples._synthKick) {               // a generated attack: fast sine sweep + a 2 ms noise tick
     const n = Math.round(0.4 * SR), y = zeros(n), r = mulberry(99); let ph = 0;
@@ -1762,7 +1812,7 @@ function renderKick(samples, meta, opts, act = null) {
   const kickFor = (pc, long) => {
     const hz = noteHz(pc) * Math.pow(2, o.kickTune / 12);
     const dark = o.kickTone === "dark";
-    const key = [kickSrc === "synth" ? "synth" : (samples._kickId || "kick"), hz.toFixed(3), long, o.tailLp, o.buzz, o.kickDrive, o.kickTone].join("|");
+    const key = [kickSrc === "synth" ? "synth" : (samples._kickId || "kick"), hz.toFixed(3), long, o.tailLp, o.buzz, o.kickDrive, o.kickTone, !!meta.oneVoice].join("|");
     if (_kickCache.has(key)) return _kickCache.get(key);
     // Kicks with a fast, wide pitch drop keep their whole drop (it reads as punch) up to where the
     // pitch settles; a slow, narrow slide (the classic kick) would sound sharp, so it keeps 20 ms only.
@@ -1771,12 +1821,12 @@ function renderKick(samples, meta, opts, act = null) {
     const shift = Math.max(-2, Math.min(2, 12 * Math.log2(hz / nat) - (sp.fast ? 0 : 2.5)));
     let att = repitch2(base, shift);
     if (dark) att = filt2(att, "low", 2500);                           // a softer, less poppy click
-    const lo = filtfilt(mono(att), "low", 150), at = sp.fast ? sp.settle * Math.pow(2, -shift / 12) : 0.02;
+    const lo = filtfilt(mono(att), "low", 150), at = sp.fast && !meta.oneVoice ? sp.settle * Math.pow(2, -shift / 12) : meta.oneVoice ? 0.012 : 0.02;   // a groove's kick can be one 16th long: it has to reach its note at once
     let xs = Math.round(at * SR);                                        // splice on an upward zero crossing
     for (let i = Math.round((at - 0.004) * SR); i < Math.round((at + 0.012) * SR); i++) if (lo[i] < 0 && lo[i + 1] >= 0) { xs = i; break; }
     const len = Math.round((long ? 0.5 : 0.16) * SR + xs), out = st2(len), xf = Math.round(0.004 * SR);
     const ampAt = Math.max(1e-3, (() => { let m = 0; for (let i = xs - 200; i < xs; i++) m = Math.max(m, Math.abs(lo[i])); return m; })());
-    const drive = dark ? 1.3 : o.kickDrive, settle = dark ? [0.6, 0.025] : [0.15, 0.01];
+    const drive = meta.oneVoice ? 2.6 : dark ? 1.3 : o.kickDrive, settle = meta.oneVoice ? [0.35, 0.008] : dark ? [0.6, 0.025] : [0.15, 0.01];
     let ph = 0; const th = Math.tanh(drive);
     for (let i = 0; i < len; i++) {
       const t = i / SR, f = hz * (1 + 0.6 * Math.exp(-t / 0.012));
@@ -1790,7 +1840,7 @@ function renderKick(samples, meta, opts, act = null) {
       const w = i < xs - xf ? 0 : i >= xs ? 1 : (i - (xs - xf)) / xf;
       for (let c = 0; c < 2; c++) { const a_ = i < att[c].length ? att[c][i] : 0; out[c][i] = a_ * (1 - w) + tail * w * Math.max(ampAt, 0.5); }
     }
-    let y = filt2(out, "low", dark ? Math.min(o.tailLp, 240) : o.tailLp, 2);
+    let y = filt2(out, "low", meta.oneVoice ? Math.max(o.tailLp, 500) : dark ? Math.min(o.tailLp, 240) : o.tailLp, 2);
     if (dark) y = y.map(c => biquad(c, rbj("lowshelf", 60, 0.7, SR, 3)));
     y = normPeak(y.map(c => { biquad(c, rbj("peak", 2200, 0.6, SR, -4)); return c; }));
     // tune the tail (what is heard as the note), not the click
@@ -1809,6 +1859,12 @@ function renderKick(samples, meta, opts, act = null) {
   const attack = y => { const m = mono(y), e = new Float64Array(Math.min(m.length, Math.round(0.05 * SR))); let acc = 0, bi = 0, bd = -Infinity;
     for (let i = 0; i < e.length; i++) { acc += m[i] * m[i] - (i >= 44 ? m[i - 44] * m[i - 44] : 0); e[i] = acc; if (i && e[i] - e[i - 1] > bd) { bd = e[i] - e[i - 1]; bi = i; } } return bi / SR; };
   const bus = st2(N), hits = meta.hits;
+  // a groove's kicks carry their beat on the knock: a distorted sweep from 1.1 kHz down to 220 Hz in 60 ms, plus the sample's own attack
+  const knock = meta.oneVoice && (() => {
+    const n = Math.round(0.06 * SR), smp = normPeak(filt2(slice2(base, 0, n), "high", 200, 2)), y = st2(n); let ph = 0;
+    for (let i = 0; i < n; i++) { const t = i / SR; ph += 2 * Math.PI * (220 + 880 * Math.exp(-t / 0.011)) / SR; const v = Math.tanh(3 * Math.sin(ph)) * Math.exp(-t / 0.03) * Math.min(1, t / 0.0005); for (const c of [0, 1]) y[c][i] = 0.7 * v + 0.5 * (smp[c][i] || 0); }
+    return fadeOut(normPeak(filt2(y, "high", 200, 2)), 0.02);
+  })();
   hits.forEach((h, j) => {
     const gap = (h.end ?? (j + 1 < hits.length ? hits[j + 1].t : h.t + 1)) - h.t;
     h.hz = noteHz(h.pc) * Math.pow(2, o.kickTune / 12);
@@ -1816,24 +1872,35 @@ function renderKick(samples, meta, opts, act = null) {
     let y = slice2(k, 0, Math.round(Math.min(gap - 0.004 + at, k[0].length / SR) * SR));
     // outside the drops the bass layer ducks under each kick (see mixScore), so the kick keeps its body
     if (h.lp) y = filt2(y, "low", h.lp);
-    h.start = h.t - at; place(bus, fadeOut(y, 0.006), h.start);
+    if (meta.oneVoice && h.long && !h.thin) for (const c of y) for (let i = 0, k = Math.round((at + 0.022) * SR); i < k; i++) c[i] *= 0.3 + 0.7 * (i / k) ** 2;   // the knock first, then the sub: together the clipper eats the knock
+    if (h.thin) y = y.map(c => filt(c, "high", 170, 4));                 // the sub that follows owns the low end
+    if (meta.oneVoice && h.long) place(bus, knock, h.t - 0.003, h.thin ? 0.75 : 0.6);
+    h.start = h.t - at; place(bus, fadeOut(y, meta.oneVoice && h.long ? (h.len === 1 ? 0.65 * gap : 0.018) : 0.006), h.start);
   });
   if (act) for (const c of [0, 1]) { const p = band(bus[c], 900, 4200); for (let i = 0; i < N; i++) bus[c][i] -= p[i] * 0.5 * act[i]; }
   // level: -10.5 dB RMS over the first drop
   const d1 = meta.blocks.find(b => b.kind === "drop");
-  if (d1) { const a = Math.round((meta.OB0 + d1.out * meta.BAR) * SR), e = Math.round((meta.OB0 + (d1.out + d1.n) * meta.BAR) * SR); const g = Math.pow(10, (-10.5 - rmsDb(mono(bus), a, e)) / 20); for (const c of bus) for (let i = 0; i < N; i++) c[i] *= g; }
+  if (d1 && !meta.oneVoice) { const a = Math.round((meta.OB0 + d1.out * meta.BAR) * SR), e = Math.round((meta.OB0 + (d1.out + d1.n) * meta.BAR) * SR); const g = Math.pow(10, (-10.5 - rmsDb(mono(bus), a, e)) / 20); for (const c of bus) for (let i = 0; i < N; i++) c[i] *= g; }
   return bus;
 }
 
 /** The score's bass lane: a driven two-saw stab per note an octave over the kick's tail, cut before the next
  *  kick or bass note, so kick and bass never sound together. Level: -12 dB RMS over the first drop. */
 function renderBass(events, meta, o) {
-  const { N, OB0, BEAT } = meta, bus = zeros(N), kicks = meta.hits.map(h => h.start ?? h.t), times = events.map(e => OB0 + e.s * BEAT / 4 + (meta.swing && e.s % 4 === 2 ? BEAT / 6 : 0));
+  const { N, OB0, BEAT } = meta, bus = zeros(N), kicks = meta.hits.filter(h => !h.thin).map(h => h.start ?? h.t), times = events.map(e => OB0 + e.s * BEAT / 4 + (meta.swing && e.s % 4 === 2 ? BEAT / 6 : 0));
   events.forEach((e, j) => {
-    const t0 = times[j], end = Math.min(kicks.find(x => x > t0 + 1e-4) ?? Infinity, times[j + 1] ?? Infinity, t0 + 2 * BEAT);
+    const t0 = times[j], end = Math.min(kicks.find(x => x > t0 + 1e-4) ?? Infinity, times[j + 1] ?? Infinity, t0 + (e.len ? e.len * BEAT / 4 : 2 * BEAT));
     const n = Math.round((end - t0 - 0.004) * SR), i0 = Math.round(t0 * SR);
     let hz = 32.703 * Math.pow(2, pcOf(e.pc) / 12 + (meta.tuneCents || 0) / 1200 + o.kickTune / 12);
-    while (hz >= 2 * o.bassHi) hz /= 2; while (hz < 2 * o.bassLo) hz *= 2;
+    if (meta.oneVoice) {                                                  // the kick's own note and tone, retriggered: a small pitch drop, a saturated sine, some edge
+      while (hz >= 2 * TEKK_LO) hz /= 2; while (hz < TEKK_LO) hz *= 2;
+      let ph = 0, a = 0, lp = 0;
+      for (let i = 0; i < n && i0 + i < N; i++) {
+        const t = i / SR, f = hz * (1 + 0.15 * Math.exp(-t / 0.008)); ph += 2 * Math.PI * f / SR; a = (a + f / SR) % 1; lp += 0.05 * ((2 * a - 1) - lp);
+        bus[i0 + i] += (Math.tanh(2.6 * Math.sin(ph)) / 0.989 * 0.95 + 0.1 * lp) * Math.min(1, i / (0.005 * SR)) * Math.min(1, (n - i) / (e.len === 1 ? 0.65 * n : 0.02 * SR));   // single 16ths pump: each dies before the next
+      }
+      return;
+    }
     let a = 0, b = 0.37, ph = 0;
     for (let i = 0; i < n && i0 + i < N; i++) {
       a = (a + hz * 1.004 / SR) % 1; b = (b + hz / 1.004 / SR) % 1; ph += 2 * Math.PI * hz / SR;
@@ -1841,8 +1908,8 @@ function renderBass(events, meta, o) {
       bus[i0 + i] += Math.tanh(2.2 * (0.35 * (2 * a - 1) + 0.35 * (2 * b - 1) + 0.6 * Math.sin(ph))) * env;
     }
   });
-  const y = filt(filt(bus, "low", 1400, 2), "high", 35, 2), d1 = meta.blocks.find(b => b.kind === "drop");
-  const g = d1 ? Math.pow(10, (-12 - rmsDb(y, Math.round((OB0 + d1.out * meta.BAR) * SR), Math.round((OB0 + (d1.out + d1.n) * meta.BAR) * SR))) / 20) : 0.3;
+  const y = filt(filt(bus, "low", meta.oneVoice ? 500 : 1400, 2), "high", meta.oneVoice ? 28 : 35, 2), d1 = meta.blocks.find(b => b.kind === "drop");
+  const g = meta.oneVoice ? 1 : d1 ? Math.pow(10, (-12 - rmsDb(y, Math.round((OB0 + d1.out * meta.BAR) * SR), Math.round((OB0 + (d1.out + d1.n) * meta.BAR) * SR))) / 20) : 0.3;
   for (let i = 0; i < N; i++) y[i] *= g;
   return [y, Float32Array.from(y)];
 }
@@ -1892,11 +1959,31 @@ function lufs(st) {
   const rel = L(g.reduce((a, b) => a + b, 0) / g.length) - 10; g = g.filter(v => L(v) > rel);
   return L(g.reduce((a, b) => a + b, 0) / g.length);
 }
-function clipOs(x, drive = 1) { return x.map(c => { const up = resample(c, SR, SR * 2); for (let i = 0; i < up.length; i++) up[i] = Math.tanh(drive * up[i]) / drive; const d = resample(up, SR * 2, SR); const o = zeros(c.length); o.set(d.subarray(0, c.length)); return o; }); }
+/** tanh clipper at 2x: resample(up), clip, resample(down) with the kernel's fixed 2:1 phases taken from sincAt once. */
+let _os = null;
+function osTaps() {
+  if (_os) return _os;
+  const taps = (frac, cut) => { const h = Math.ceil(SINC_ZC / cut) + 1, y = new Float64Array(2 * h + 1), d = new Float32Array(4 * h + 3), c = 2 * h + 1; for (let k = -h; k <= h; k++) { d[c + k] = 1; y[k + h] = sincAt(d, c + frac, cut); d[c + k] = 0; } return y; };
+  return _os = { on: taps(0, 0.97), up: taps(0.5, 0.97), down: taps(0, 0.485) };
+}
+/** c at 2x, with `pad` zeros either side: resample(c, SR, 2 SR), faster. */
+function up2(c, pad = 0) {
+  const { on, up } = osTaps(), h = on.length >> 1, n = c.length, p = new Float64Array(n + 2 * h), u = new Float64Array(2 * (n + pad)); p.set(c, h);
+  for (let i = 0; i < n; i++) { let a = 0, b = 0; for (let k = 0; k <= 2 * h; k++) { const v = p[i + k]; a += on[k] * v; b += up[k] * v; } u[pad + 2 * i] = a; u[pad + 2 * i + 1] = b; }
+  return u;
+}
+function clipOs(x, drive = 1) {
+  const { down } = osTaps(), h = down.length >> 1;
+  return x.map(c => {
+    const u = up2(c, h), o = zeros(c.length); for (let i = 0; i < u.length; i++) u[i] = Math.tanh(drive * u[i]) / drive;
+    for (let i = 0; i < o.length; i++) { let s = 0; for (let k = 0; k <= 2 * h; k++) s += down[k] * u[2 * i + k]; o[i] = s; }
+    return o;
+  });
+}
 /** Lookahead limiter on 2x-oversampled peaks, so true peak stays under the ceiling. */
 function brickwall(x, ceilDb = -0.3, look = 0.0015) {
   const c = Math.pow(10, ceilDb / 20), n = x[0].length, need = new Float32Array(n);
-  const up = x.map(ch => resample(ch, SR, SR * 2));
+  const up = x.map(ch => up2(ch));
   for (let i = 0; i < n; i++) { let p = 0; for (const u of up) for (let k = 2 * i; k < 2 * i + 2 && k < u.length; k++) p = Math.max(p, Math.abs(u[k])); for (const ch of x) p = Math.max(p, Math.abs(ch[i])); need[i] = Math.min(1, c / Math.max(p, 1e-9)); }
   const L = Math.round(look * SR), gmin = minFilter(need, 2 * L + 1);
   const rel = smooth(minFilter(gmin, Math.round(0.04 * SR)), Math.round(0.04 * SR)), fast = smooth(gmin, Math.max(1, L));
@@ -1909,10 +1996,10 @@ function minFilter(x, w) {   // van Herk / Gil-Werman
   for (let i = 0; i < n; i++) { const a = Math.max(0, i - h), b = Math.min(n - 1, i + h); o[i] = Math.min(hh[a], g[b]); }
   return o;
 }
-/* Octave balance of S&M HARDTEKK (ANDONIS) + VERITY HARDTEKK (shxnei), dB relative
- * to the loudest band, measured from the full tracks. Only the curve is kept. */
+/* Octave balance of 100 hardtekk releases' drops: the median, dB relative to the loudest band. Only the
+ * curve is kept. The top band is from two earlier references: streaming codecs cut it in the 100. */
 const REF_OCTAVES = [31.25, 62.5, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
-const REF_BALANCE = [-5.1, -1.2, -6.9, -9.7, -11.8, -9.8, -7.8, -12.5, -13.2, -21.2];
+const REF_BALANCE = [-4.0, 0, -9.5, -11.6, -13.7, -13.0, -14.3, -16.0, -17.5, -21.2];
 function octaveBalance(st) {
   const x = mono(st), N = 8192, re = new Float64Array(N), im = new Float64Array(N), w = hann(N), P = new Float64Array(N / 2);
   const step = Math.max(N, Math.floor((x.length - N) / 120));
@@ -2037,6 +2124,6 @@ function encodeWav(st, sr = SR) {
   return b;
 }
 
-const API = { SR, NAMES, DEFAULTS, LOG, separate, separateModel, analyze, scratch, autoArrange, parseArrangement, build, mixScore, renderKick, encodeMidi, decodeMidi, shuffleArrangement, master, previewTone, encodeWav, lufs, resample, repitch, stretch, fft, yinTrack, mono };
+const API = { SR, NAMES, DEFAULTS, GROOVES, parseGroove, LOG, separate, separateModel, analyze, scratch, autoArrange, parseArrangement, build, mixScore, renderKick, encodeMidi, decodeMidi, shuffleArrangement, master, previewTone, encodeWav, lufs, clipOs, resample, repitch, stretch, fft, yinTrack, mono };
 if (typeof module !== "undefined" && module.exports) module.exports = API; else root.REMIX = API;
 })(typeof self !== "undefined" ? self : this);
