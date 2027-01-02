@@ -96,7 +96,13 @@ const busyNow = () => $("render").disabled;
 const currentOpts = () => ({ ...opts(), ...(arrEdited ? { arrangement: $("arr").value.trim() } : {}) });
 for (const id of ["mode", "bpm", "semis", "groove", "pattern", "h16"]) $(id).addEventListener("change", () => { clearTimeout(timer); timer = setTimeout(() => update(currentOpts()), 120); });
 // the arrangement text differs per mode (chop: kind:bars, continuous: kind:src:bars); shuffle deals the song's own blocks
-const modeUi = () => { const chop = $("mode").value === "chop"; $("bpm").disabled = !chop; $("shuffle").hidden = chop; $("groove-ctl").hidden = !chop; $("pattern-ctl").hidden = chop && $("groove").value !== "classic"; };
+// continuous mode takes only the techno grooves (its own drums follow "kick pattern")
+const modeUi = () => {
+  const chop = $("mode").value === "chop", g = $("groove"), techno = () => !!g.selectedOptions[0].closest("optgroup");
+  for (const o of g.options) o.disabled = !chop && o.value !== "auto" && !o.closest("optgroup");
+  if (g.selectedOptions[0].disabled) g.value = "auto";
+  $("bpm").disabled = !chop; $("shuffle").hidden = chop; $("pattern-ctl").hidden = chop ? g.value !== "classic" : techno();
+};
 $("groove").addEventListener("change", () => modeUi());
 $("mode").addEventListener("change", () => { arrEdited = false; modeUi(); });
 modeUi();

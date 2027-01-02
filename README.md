@@ -141,6 +141,15 @@ the previous drop (kick patterns with a bass an octave up). The same 100 set
 the master's octave balance and its -7 LUFS default, and "make one"'s tempos,
 low notes, bass movement and forms. No audio from them is in this repository.
 
+**Techno grooves.** The same "drop groove" selector also has six standard drum
+patterns: dub techno 122, minimal / detroit 126, peak-time 132, hardgroove 138
+with swing, industrial 142 and schranz 155 BPM. A drop then plays that
+pattern's kick, rumble, clap, hat, open hat and percussion rows; the rest of
+the track stays. With bpm on "auto", make one and chop mode take the pattern's
+tempo (continuous mode keeps the song's). Rumble, rim, conga and metal are
+synthesized, and show as extra lanes in the drum editor and MIDI export.
+Headless: `node tools/remix_node.js out.wav --scratch 42 --set=groove=schranz`.
+
 **Make one.** The button beside the drop zone needs no song: each press
 composes an original track from a new seed (key, tempo 150-200 BPM, a groove,
 a form, a 4-bar chord loop, a 4-bar call-and-answer hook on a supersaw or
