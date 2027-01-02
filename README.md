@@ -95,9 +95,9 @@ threads), so it is not used. Uploaded stems skip both.
 **Chop mode (default).** The groove exists before the song is looked at: a
 fixed tempo and hand-written section templates in a fixed
 form (intro 8, build 8, drop 16, break 8, build 8, drop 16, outro 8; intro,
-build, drop, outro when the song has little vocal). Drops: distorted tonal
-kick on every beat, off-beat bass that stops before the next kick, clap on 2
-and 4, off-beat hat, 16th hats from bar 9. Builds: backbeat, a snare roll
+build, drop, outro when the song has little vocal). Drops: kick and
+sub as one voice (see "The groove"), clap on 2 and 4, off-beat hat, 16th hats
+from bar 9. Builds: backbeat, a snare roll
 that doubles, kick in 8ths, a bar of roll, riser, and the hook's first
 syllable four times in 8ths. Breaks: no kick. When the song's drums swing in
 triplets, the off-beat hat and bass do too. Elements enter and leave on 8-bar lines. The
@@ -121,25 +121,55 @@ high-passed in breaks and builds only. Tempo (150-200 BPM) and pitch shift
 the pitch shift's own speed-up brings the vocal to the grid and the
 remaining stretch stays near 1; the bpm control overrides the tempo.
 
+**The groove.** Measured from 100 hardtekk releases (150-205 BPM): the low end
+is one voice on one note that loops every beat, and nearly all of the variety
+is where the sub lands inside that beat. The "drop groove" selector has the
+seven families (`x` a hit, `=` held, `.` silent, one character per 16th):
+
+| groove | kick | sub | of the 100 |
+|---|---|---|---|
+| long | `x...` | `x==.` | 24 |
+| late | `x...` | `.x==` | 19 |
+| double | `x...` | `xx==` | 17 |
+| gallop | `x...` | `.x.x` | 14 |
+| roll | `x...` | `.xx=` | 9 |
+| skip | `x.x.` | `x=.x` | 9 |
+| 8ths | `x...` | `x=x=` | 8 |
+
+"auto" is `long` for a remix and a weighted pick for "make one"; "classic" is
+the previous drop (kick patterns with a bass an octave up). The same 100 set
+the master's octave balance and its -7 LUFS default, and "make one"'s tempos,
+low notes, bass movement and forms. No audio from them is in this repository.
+
+**Techno grooves.** The same "drop groove" selector also has six standard drum
+patterns: dub techno 122, minimal / detroit 126, peak-time 132, hardgroove 138
+with swing, industrial 142 and schranz 155 BPM. A drop then plays that
+pattern's kick, rumble, clap, hat, open hat and percussion rows; the rest of
+the track stays. With bpm on "auto", make one and chop mode take the pattern's
+tempo (continuous mode keeps the song's). Rumble, rim, conga and metal are
+synthesized, and show as extra lanes in the drum editor and MIDI export.
+Headless: `node tools/remix_node.js out.wav --scratch 42 --set=groove=schranz`.
+
 **Make one.** The button beside the drop zone needs no song: each press
-composes an original track from a new seed (key, tempo 168-182 BPM, a 4-bar
-chord loop, a 4-bar call-and-answer hook on a supersaw or pluck lead, a pad,
-and formant-synth vocal chops), every note on a 16th step, through chop
-mode's form, groove, kick, fx and master. Headless:
-`node tools/remix_node.js out.wav --scratch [seed]`.
+composes an original track from a new seed (key, tempo 150-200 BPM, a groove,
+a form, a 4-bar chord loop, a 4-bar call-and-answer hook on a supersaw or
+pluck lead, a pad, and formant-synth vocal chops), every note on a 16th step,
+through chop mode's kick, fx and master. Headless:
+`node tools/remix_node.js out.wav --scratch [seed]`; `--set=groove="x...|x==."`
+takes your own kick and sub steps (4 or 16), `--set=bpm=`, `--set=tonic=`,
+`--set=roots=` (pitch class per bar) and `--set=arrangement=` fix the rest.
+
+**Matching a track.** `tools/corpus/` measures audio files (`measure.py`),
+transcribes their drop's kick and sub per 16th (`groove.py`), turns that into
+the options above (`spec.py`), and scores whether a render's groove is nearer
+its own original than the others (`like.py`).
+Rebuilding the drops of the 100 this way: tempo within 0.5 BPM for all, the low
+note within a semitone for 82, and the original nearest or in the top 5 of 100
+for 48 (chance: 5; the previous engine: 10). Kick, sub, tempo and form only:
+melodies, vocals and each track's own kick sound are not copied.
 
 **Continuous mode** (the mode selector) is the previous engine: the whole
 song sped up on its detected beat grid with new drums on top.
-
-**Techno grooves.** "drop groove" (under advanced) also offers six standard
-drum patterns: dub techno 122, minimal / detroit 126, peak-time 132,
-hardgroove 138 with swing, industrial 142 and schranz 155 BPM. A drop then
-plays that pattern's kick, rumble, clap, hat, open hat and percussion rows in
-place of the default kick, off-beat bass, clap and hat; the rest of the track
-stays. With bpm on "auto", make one and chop mode take the pattern's tempo
-(continuous mode keeps the song's). Rumble, open hat, rim, conga and metal are
-synthesized, and show as extra lanes in the drum editor and MIDI export.
-Headless: `node tools/remix_node.js out.wav --scratch 42 --set=pattern=schranz`.
 
 Both: double bells, impacts, echo throws, tape stop, fades, a blown-out
 master, and the embellishments (`fx`, on by default), all synthesized and on
