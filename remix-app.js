@@ -8,7 +8,8 @@
 const $ = id => document.getElementById(id);
 const SR = 44100;
 const SAMPLES = { kick: "kick-hardtekk_C.wav", snare: "snare-hardtekk-distorted-punch_D#_major.wav",
-                  hat: "phonk-closed-hi-hats-thin_C_minor.wav", bell: "hardtekk-bell-shot.wav" };
+                  hat: "phonk-closed-hi-hats-thin_C_minor.wav", bell: "hardtekk-bell-shot.wav",
+                  clap: "cc0/zoidlay-trance-clap.wav", openHat: "cc0/grd-909-open-hat.wav" };
 const LAYERS = [["kick", "kick"], ["bass808", "808"], ["bed", "synths"], ["vocals", "vocals"], ["perc", "drums"], ["fx", "bells"], ["sfx", "effects"]];
 const worker = new Worker("remix-worker.js");
 let files = [], made = null, ctx = null, buffers = {}, chain = {}, master = null, sources = [], playing = false, startAt = 0, offset = 0, meta = null;
@@ -46,11 +47,11 @@ function stemRole(name) { const n = name.toLowerCase(); return ["vocals", "drums
 
 /* ------------------------------------------------------------ build */
 function fxOpts() { return { risers: $("fx-risers").checked, impacts: $("fx-impacts").checked, echo: $("fx-echo").checked, tapeStop: $("fx-tape").checked, fadeInBars: +$("fx-fin").value, fadeOutBars: +$("fx-fout").value }; }
-function opts() { return { separator: $("nn").checked ? "model" : "fast", mode: $("mode").value, bpm: $("bpm").value === "auto" ? "auto" : +$("bpm").value, semis: +$("semis").value, pattern: $("pattern").value, h16: $("h16").checked, ...kickOpts(), ...fxOpts() }; }
+function opts() { return { separator: $("nn").checked ? "model" : "fast", mode: $("mode").value, bpm: $("bpm").value === "auto" ? "auto" : +$("bpm").value, semis: +$("semis").value, groove: $("groove").value, pattern: $("pattern").value, h16: $("h16").checked, ...kickOpts(), ...fxOpts() }; }
 async function loadSamples(ac) {
   const samples = {};
   for (const [k, f] of Object.entries(SAMPLES)) {
-    const r = await fetch("samples/" + encodeURIComponent(f)); if (!r.ok) throw new Error(`sample ${f}: HTTP ${r.status}`);
+    const r = await fetch("samples/" + f.split("/").map(encodeURIComponent).join("/")); if (!r.ok) throw new Error(`sample ${f}: HTTP ${r.status}`);
     samples[k] = normPeak(await decode(ac, await r.arrayBuffer()));
   }
   const ks = await kickSample(); samples.kick = ks.data; samples._kickId = ks.id;
@@ -93,9 +94,10 @@ function update(o) {
 }
 const busyNow = () => $("render").disabled;
 const currentOpts = () => ({ ...opts(), ...(arrEdited ? { arrangement: $("arr").value.trim() } : {}) });
-for (const id of ["mode", "bpm", "semis", "pattern", "h16"]) $(id).addEventListener("change", () => { clearTimeout(timer); timer = setTimeout(() => update(currentOpts()), 120); });
+for (const id of ["mode", "bpm", "semis", "groove", "pattern", "h16"]) $(id).addEventListener("change", () => { clearTimeout(timer); timer = setTimeout(() => update(currentOpts()), 120); });
 // the arrangement text differs per mode (chop: kind:bars, continuous: kind:src:bars); shuffle deals the song's own blocks
-const modeUi = () => { const chop = $("mode").value === "chop"; $("bpm").disabled = !chop; $("shuffle").hidden = chop; };
+const modeUi = () => { const chop = $("mode").value === "chop"; $("bpm").disabled = !chop; $("shuffle").hidden = chop; $("groove-ctl").hidden = !chop; $("pattern-ctl").hidden = chop && $("groove").value !== "classic"; };
+$("groove").addEventListener("change", () => modeUi());
 $("mode").addEventListener("change", () => { arrEdited = false; modeUi(); });
 modeUi();
 $("arr").addEventListener("input", () => arrEdited = true);

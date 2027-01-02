@@ -5,6 +5,7 @@
  *   node tools/remix_node.js out.wav --mix song.wav --truth DIR   # ... and measure what of DIR's drums+bass
  *                                                                  # and vocals reaches the chopped vocal
  *   node tools/remix_node.js out.wav --scratch [seed]  # no song: an original track from the seed (random without one)
+ *   --set=groove=late (or long, double, gallop, roll, skip, eighths, classic, or your own "kick|sub" steps: --set=groove="x...|x==.")
  *   --set=mode=continuous, --set=bpm=180, ... set any engine option
  *
  * Writes out.wav plus out.json (analysis, arrangement, score, chop placements, timings) and, with
@@ -41,7 +42,8 @@ function loadSamples(dir, kickFile) {
   const f = n => readWav(path.join(dir, n));
   const norm = y => { let m = 0; for (const c of y) for (const v of c) m = Math.max(m, Math.abs(v)); return y.map(c => c.map(v => v / (m || 1))); };
   return { kick: norm(kickFile ? readWav(kickFile) : f("kick-hardtekk_C.wav")), snare: norm(f("snare-hardtekk-distorted-punch_D#_major.wav")),
-           hat: norm(f("phonk-closed-hi-hats-thin_C_minor.wav")), bell: norm(f("hardtekk-bell-shot.wav")) };
+           hat: norm(f("phonk-closed-hi-hats-thin_C_minor.wav")), bell: norm(f("hardtekk-bell-shot.wav")),
+           clap: norm(f("cc0/zoidlay-trance-clap.wav")), openHat: norm(f("cc0/grd-909-open-hat.wav")) };
 }
 
 (async () => {
